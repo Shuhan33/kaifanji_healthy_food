@@ -8,7 +8,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.healthyfood.app.HealthyFoodApp
 import com.healthyfood.app.data.repo.MealRepository
+import com.healthyfood.app.domain.CookingMethod
 import com.healthyfood.app.domain.FoodItem
+import com.healthyfood.app.domain.MealTemplate
 import com.healthyfood.app.domain.Nutrition
 import com.healthyfood.app.domain.PendingItem
 import com.healthyfood.app.domain.ResolvedIngredient
@@ -27,6 +29,8 @@ data class AddUiState(
     val preview: List<ResolvedIngredient> = emptyList(),
     val pending: List<PendingItem> = emptyList(),
     val total: Nutrition = Nutrition(),
+    val cooking: CookingMethod = CookingMethod.STEAM,
+    val templates: List<MealTemplate> = emptyList(),
 )
 
 class AddIngredientViewModel(
@@ -36,25 +40,32 @@ class AddIngredientViewModel(
     private val tab = MutableStateFlow(0)
     private val input = MutableStateFlow("")
     private val overrides = MutableStateFlow<Map<String, FoodItem>>(emptyMap())
+    private val cooking = MutableStateFlow(CookingMethod.STEAM)
 
     val state = combine(
         combine(tab, input, meals.frequentFoods, meals.foods, overrides) { tabIndex, text, frequent, foods, forced ->
             Triple(tabIndex, text, Triple(frequent, foods, forced))
         },
-        meals.pending,
-    ) { packed, pending ->
+        combine(meals.pending, cooking, meals.templates) { pending, cook, templates ->
+            Triple(pending, cook, templates)
+        },
+    ) { packed, extras ->
         val tabIndex = packed.first
         val text = packed.second
         val frequent = packed.third.first
         val foods = packed.third.second
         val forced = packed.third.third
+        val pending = extras.first
+        val cook = extras.second
+        val templates = extras.third
         val preview = meals.preview(text, foods).map { item ->
             val food = forced[item.parsed.raw]
-            if (food == null) item
+            val base = if (food == null) item
             else {
                 val grams = com.healthyfood.app.nutrition.UnitConverter.toGrams(item.parsed, food)
                 item.copy(food = food, grams = grams, nutrition = food.per100g.scaledByGrams(grams))
             }
+            base.copy(nutrition = cook.apply(base.nutrition))
         }
         AddUiState(
             tab = tabIndex,
@@ -64,6 +75,8 @@ class AddIngredientViewModel(
             preview = preview,
             pending = pending,
             total = preview.fold(Nutrition()) { acc, item -> acc + item.nutrition },
+            cooking = cook,
+            templates = templates,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AddUiState())
 
@@ -73,6 +86,10 @@ class AddIngredientViewModel(
 
     fun onInput(value: String) {
         input.value = value
+    }
+
+    fun setCooking(method: CookingMethod) {
+        cooking.value = method
     }
 
     fun overrideFood(raw: String, food: FoodItem) {
@@ -85,14 +102,21 @@ class AddIngredientViewModel(
 
     fun addFrequent(food: FoodItem, quantity: Double, unit: String) {
         viewModelScope.launch {
-            meals.addPendingFood(food, quantity, unit)
+            meals.addPendingFood(food, quantity, unit, cooking.value)
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun applyTemplate(id: String) {
+        viewModelScope.launch {
+            meals.applyTemplate(id)
             WidgetRefresher.refresh(getApplication())
         }
     }
 
     fun saveText(onDone: () -> Unit) {
         viewModelScope.launch {
-            meals.addPendingFromText(input.value, overrides.value)
+            meals.addPendingFromText(input.value, overrides.value, cooking.value)
             WidgetRefresher.refresh(getApplication())
             onDone()
         }

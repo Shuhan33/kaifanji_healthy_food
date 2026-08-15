@@ -114,6 +114,18 @@ interface MealDao {
     @Query("SELECT * FROM food_usage ORDER BY useCount DESC, lastUsedAt DESC LIMIT 24")
     fun observeTopUsage(): Flow<List<FoodUsageEntity>>
 
+    @Query("SELECT * FROM ingredients WHERE id = :id")
+    suspend fun ingredientById(id: String): IngredientEntity?
+
+    @Query("SELECT * FROM meal_templates ORDER BY name")
+    fun observeTemplates(): Flow<List<MealTemplateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplate(template: MealTemplateEntity)
+
+    @Query("DELETE FROM meal_templates WHERE id = :id")
+    suspend fun deleteTemplate(id: String)
+
     @Transaction
     suspend fun commitPendingToMeal(meal: MealEntity, pending: List<PendingIngredientEntity>) {
         upsert(meal)
@@ -121,5 +133,11 @@ interface MealDao {
             upsertIngredients(pending.map { it.toIngredientEntity(meal.id) })
             clearPending()
         }
+    }
+
+    @Transaction
+    suspend fun restoreMealToPending(mealId: String, pending: List<PendingIngredientEntity>) {
+        pending.forEach { upsertPending(it) }
+        delete(mealId)
     }
 }

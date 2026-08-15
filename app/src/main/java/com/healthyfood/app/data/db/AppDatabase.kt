@@ -12,8 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IngredientEntity::class,
         PendingIngredientEntity::class,
         FoodUsageEntity::class,
+        MealTemplateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -56,6 +57,20 @@ abstract class AppDatabase : RoomDatabase() {
                         foodId TEXT NOT NULL PRIMARY KEY,
                         useCount INTEGER NOT NULL,
                         lastUsedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS meal_templates (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        itemsJson TEXT NOT NULL
                     )
                     """.trimIndent(),
                 )

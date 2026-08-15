@@ -222,3 +222,10 @@ data class FoodUsageEntity(
     val useCount: Int,
     val lastUsedAt: Long,
 )
+
+@Entity(tableName = "meal_templates")
+data class MealTemplateEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val itemsJson: String,
+)

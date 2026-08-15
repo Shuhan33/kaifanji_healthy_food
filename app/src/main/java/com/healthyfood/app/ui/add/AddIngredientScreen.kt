@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.healthyfood.app.domain.CookingMethod
 import com.healthyfood.app.domain.FoodItem
 import com.healthyfood.app.domain.ResolvedIngredient
 import com.healthyfood.app.ui.components.AppCard
@@ -83,50 +84,75 @@ fun AddIngredientScreen(
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
+            Text("烹饪方式（可选）", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CookingMethod.entries.forEach { method ->
+                    FilterChip(
+                        selected = state.cooking == method,
+                        onClick = { vm.setCooking(method) },
+                        label = { Text(method.label) },
+                    )
+                }
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("常用", "文字").forEachIndexed { index, label ->
+                listOf("常用", "模板", "文字").forEachIndexed { index, label ->
                     SegmentedButton(
                         selected = state.tab == index,
                         onClick = { vm.setTab(index) },
-                        shape = SegmentedButtonDefaults.itemShape(index, 2),
+                        shape = SegmentedButtonDefaults.itemShape(index, 3),
                     ) { Text(label) }
                 }
             }
-            if (state.tab == 0) {
-                Text("点食材后选克数，会先放进待入账。", style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.frequent.forEach { food ->
-                        FilterChip(selected = false, onClick = { selected = food }, label = { Text(food.name) })
-                    }
-                }
-            } else {
-                OutlinedTextField(
-                    value = state.input,
-                    onValueChange = vm::onInput,
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    label = { Text("直接输入") },
-                    placeholder = { Text("例如：土豆250g 鸡蛋2个") },
-                )
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                ) {
-                    items(state.preview, key = { it.parsed.raw + it.displayName }) { item ->
-                        AppCard(Modifier.clickable { picking = item }) {
-                            Text(item.displayName, style = MaterialTheme.typography.titleSmall)
-                            Text("${item.parsed.raw} → ${item.grams.pretty(0)} g", style = MaterialTheme.typography.bodySmall)
-                            if (item.unmatched) Text("未匹配，点这里选择或按营养表添加", color = MaterialTheme.colorScheme.secondary)
-                            else Text(item.nutrition.summaryLine(), style = MaterialTheme.typography.bodySmall)
+            when (state.tab) {
+                0 -> {
+                    Text("点食材后选克数，会先放进待入账。", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.frequent.forEach { food ->
+                            FilterChip(selected = false, onClick = { selected = food }, label = { Text(food.name) })
                         }
                     }
                 }
-                Button(
-                    onClick = { vm.saveText(onBack) },
-                    enabled = state.preview.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("放入待入账") }
+                1 -> {
+                    if (state.templates.isEmpty()) {
+                        Text("还没有模板。在今日页的待入账里点「存模板」。", color = MaterialTheme.colorScheme.outline)
+                    } else {
+                        state.templates.forEach { tpl ->
+                            AppCard(Modifier.clickable { vm.applyTemplate(tpl.id) }) {
+                                Text(tpl.name, style = MaterialTheme.typography.titleSmall)
+                                Text(tpl.items.joinToString(" · ") { "${it.foodName}${it.grams.toInt()}g" }, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    OutlinedTextField(
+                        value = state.input,
+                        onValueChange = vm::onInput,
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        label = { Text("直接输入") },
+                        placeholder = { Text("例如：土豆250g 鸡蛋2个") },
+                    )
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                    ) {
+                        items(state.preview, key = { it.parsed.raw + it.displayName }) { item ->
+                            AppCard(Modifier.clickable { picking = item }) {
+                                Text(item.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text("${item.parsed.raw} → ${item.grams.pretty(0)} g", style = MaterialTheme.typography.bodySmall)
+                                if (item.unmatched) Text("未匹配，点这里选择或按营养表添加", color = MaterialTheme.colorScheme.secondary)
+                                else Text(item.nutrition.summaryLine(), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { vm.saveText(onBack) },
+                        enabled = state.preview.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("放入待入账") }
+                }
             }
         }
     }
@@ -135,7 +161,7 @@ fun AddIngredientScreen(
         ModalBottomSheet(onDismissRequest = { selected = null }, sheetState = rememberModalBottomSheetState()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(food.name, style = MaterialTheme.typography.titleMedium)
-                Text("${food.per100g.energyKcal.pretty(0)} kcal / 100g", style = MaterialTheme.typography.bodySmall)
+                Text("${food.per100g.energyKcal.pretty(0)} kcal / 100g · ${state.cooking.label}", style = MaterialTheme.typography.bodySmall)
                 GramChips(food) { qty, unit ->
                     vm.addFrequent(food, qty, unit)
                     selected = null

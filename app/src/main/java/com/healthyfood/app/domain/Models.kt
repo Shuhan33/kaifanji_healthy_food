@@ -164,3 +164,62 @@ data class PendingItem(
     val unmatched: Boolean,
     val createdAtEpochMs: Long,
 )
+
+enum class CookingMethod(
+    val label: String,
+    val energyFactor: Double,
+    val fatFactor: Double,
+) {
+    STEAM("蒸/煮", 1.0, 1.0),
+    STIR("炒", 1.12, 1.25),
+    FRY("油炸", 1.3, 1.55),
+    RAW("凉拌/生食", 1.0, 1.0);
+
+    fun apply(base: Nutrition): Nutrition = Nutrition(
+        energyKcal = base.energyKcal * energyFactor,
+        proteinG = base.proteinG,
+        fatG = base.fatG * fatFactor,
+        carbG = base.carbG,
+        fiberG = base.fiberG,
+        sugarG = base.sugarG,
+        sodiumMg = base.sodiumMg,
+        calciumMg = base.calciumMg,
+        ironMg = base.ironMg,
+        vitaminCMg = base.vitaminCMg,
+    )
+}
+
+data class TemplateItem(
+    val foodId: String?,
+    val foodName: String,
+    val grams: Double,
+    val unit: String = "g",
+)
+
+data class MealTemplate(
+    val id: String,
+    val name: String,
+    val items: List<TemplateItem>,
+)
+
+data class RestaurantPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val nutrition: Nutrition,
+)
+
+object RestaurantPresets {
+    val all = listOf(
+        RestaurantPreset("light_set", "轻食套餐", "沙拉/轻食碗", Nutrition(450.0, 28.0, 15.0, 45.0)),
+        RestaurantPreset("rice_bowl", "盖浇饭", "一碗米饭+菜肉", Nutrition(720.0, 28.0, 22.0, 95.0)),
+        RestaurantPreset("noodle_bowl", "面馆一碗", "汤面/拌面", Nutrition(680.0, 24.0, 18.0, 98.0)),
+        RestaurantPreset("hotpot_solo", "火锅个人份", "约一人量", Nutrition(900.0, 45.0, 45.0, 55.0)),
+        RestaurantPreset("bbq_meal", "烧烤小聚", "约一人量", Nutrition(850.0, 40.0, 48.0, 40.0)),
+        RestaurantPreset("burger_fries", "汉堡薯条", "快餐一份", Nutrition(950.0, 30.0, 48.0, 95.0)),
+        RestaurantPreset("pizza_slice", "披萨两片", "约两角", Nutrition(560.0, 22.0, 22.0, 62.0)),
+        RestaurantPreset("dumpling_meal", "饺子一盘", "约15个", Nutrition(620.0, 28.0, 24.0, 70.0)),
+        RestaurantPreset("sushi_set", "寿司拼盘", "约一人", Nutrition(520.0, 26.0, 12.0, 72.0)),
+        RestaurantPreset("big_feast", "大餐/聚餐", "偏丰盛", Nutrition(1200.0, 50.0, 55.0, 110.0)),
+    )
+}

@@ -1,6 +1,8 @@
 package com.healthyfood.app.ui.settings
 
 import android.app.Application
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,6 +11,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.healthyfood.app.HealthyFoodApp
 import com.healthyfood.app.data.StorageHygiene
 import com.healthyfood.app.data.prefs.SettingsRepository
+import com.healthyfood.app.data.repo.MealRepository
 import com.healthyfood.app.domain.MealWindows
 import com.healthyfood.app.domain.UserGoals
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class SettingsUiState(
     val energy: Int = 2000,
@@ -34,6 +38,7 @@ data class SettingsUiState(
 class SettingsViewModel(
     app: Application,
     private val settings: SettingsRepository,
+    private val meals: MealRepository,
 ) : AndroidViewModel(app) {
     private val draft = MutableStateFlow<SettingsUiState?>(null)
 
@@ -85,12 +90,35 @@ class SettingsViewModel(
                     current.dinnerStart, current.dinnerEnd,
                 ),
             )
+            draft.value = state.value.copy(cacheMessage = "设置已保存")
         }
     }
 
     fun clearCache() {
         StorageHygiene.trimScratch(getApplication())
         draft.value = state.value.copy(cacheMessage = "已清理临时文件，饮食记录未删除")
+    }
+
+    fun exportBackup() {
+        viewModelScope.launch {
+            val json = meals.exportBackupJson()
+            val file = File(getApplication<Application>().cacheDir, "kaifanji_backup.json")
+            file.writeText(json)
+            val uri = FileProvider.getUriForFile(
+                getApplication(),
+                "${getApplication<Application>().packageName}.files",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            getApplication<Application>().startActivity(
+                Intent.createChooser(intent, "导出本地备份").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            draft.value = state.value.copy(cacheMessage = "已生成本地 JSON 备份，可通过系统分享保存")
+        }
     }
 
     private fun patch(block: SettingsUiState.() -> SettingsUiState) {
@@ -101,7 +129,7 @@ class SettingsViewModel(
         fun factory(): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as HealthyFoodApp
-                SettingsViewModel(app, app.container.settings)
+                SettingsViewModel(app, app.container.settings, app.container.meals)
             }
         }
     }

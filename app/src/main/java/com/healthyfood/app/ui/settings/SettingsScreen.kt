@@ -70,9 +70,12 @@ fun SettingsScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("数据与权限", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "应用不申请网络、相册、定位等权限。记录只存在本机数据库，备份时排除缓存目录。小组件仅允许系统桌面绑定。",
+                            "默认本地存储，不强制账号。导出备份为 JSON，可自行存到网盘。营养表照片通过系统相册选择器读取，不申请相册总权限。",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Button(onClick = vm::exportBackup, modifier = Modifier.fillMaxWidth()) {
+                            Text("导出本地备份 JSON")
+                        }
                         Button(onClick = vm::clearCache, modifier = Modifier.fillMaxWidth()) {
                             Text("清理临时缓存")
                         }

@@ -10,7 +10,9 @@ import com.healthyfood.app.HealthyFoodApp
 import com.healthyfood.app.data.prefs.SettingsRepository
 import com.healthyfood.app.data.repo.MealRepository
 import com.healthyfood.app.domain.Meal
+import com.healthyfood.app.domain.MealTemplate
 import com.healthyfood.app.domain.MealType
+import com.healthyfood.app.domain.MealWindows
 import com.healthyfood.app.domain.Nutrition
 import com.healthyfood.app.domain.PendingItem
 import com.healthyfood.app.domain.UserGoals
@@ -32,6 +34,9 @@ data class HomeUiState(
     val goals: UserGoals = UserGoals(),
     val pending: List<PendingItem> = emptyList(),
     val mealType: MealType = MealType.SNACK,
+    val canUndo: Boolean = false,
+    val templates: List<MealTemplate> = emptyList(),
+    val celebrate: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,21 +46,40 @@ class HomeViewModel(
     settings: SettingsRepository,
 ) : AndroidViewModel(app) {
     private val date = MutableStateFlow(LocalDate.now())
+    private val celebrate = MutableStateFlow(false)
+
+    private data class Core(
+        val meals: List<Meal>,
+        val date: LocalDate,
+        val goals: UserGoals,
+        val pending: List<PendingItem>,
+        val windows: MealWindows,
+    )
 
     val state = combine(
-        date.flatMapLatest { meals.mealsOn(it) },
-        date,
-        settings.goals,
-        meals.pending,
-        meals.windows,
-    ) { mealList, day, goals, pending, windows ->
+        combine(
+            date.flatMapLatest { meals.mealsOn(it) },
+            date,
+            settings.goals,
+            meals.pending,
+            meals.windows,
+        ) { mealList, day, goals, pending, windows ->
+            Core(mealList, day, goals, pending, windows)
+        },
+        meals.canUndo,
+        meals.templates,
+        celebrate,
+    ) { core, canUndo, templates, celeb ->
         HomeUiState(
-            date = day,
-            meals = mealList,
-            nutrition = mealList.fold(Nutrition()) { acc, meal -> acc + meal.nutrition },
-            goals = goals,
-            pending = pending,
-            mealType = windows.typeAt(LocalTime.now()),
+            date = core.date,
+            meals = core.meals,
+            nutrition = core.meals.fold(Nutrition()) { acc, meal -> acc + meal.nutrition },
+            goals = core.goals,
+            pending = core.pending,
+            mealType = core.windows.typeAt(LocalTime.now()),
+            canUndo = canUndo,
+            templates = templates,
+            celebrate = celeb,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
@@ -81,11 +105,63 @@ class HomeViewModel(
         }
     }
 
-    fun startMeal() {
+    fun updatePendingGrams(id: String, grams: Double) {
         viewModelScope.launch {
-            meals.startMeal()
+            meals.updatePendingGrams(id, grams)
             WidgetRefresher.refresh(getApplication())
         }
+    }
+
+    fun deleteIngredient(id: String) {
+        viewModelScope.launch {
+            meals.deleteIngredient(id)
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun updateIngredientGrams(id: String, grams: Double) {
+        viewModelScope.launch {
+            meals.updateIngredientGrams(id, grams)
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun startMeal() {
+        viewModelScope.launch {
+            val meal = meals.startMeal()
+            if (meal.ingredients.isNotEmpty()) celebrate.value = true
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun clearCelebrate() {
+        celebrate.value = false
+    }
+
+    fun undo() {
+        viewModelScope.launch {
+            meals.undoLastMeal()
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun saveTemplate(name: String) {
+        viewModelScope.launch { meals.saveTemplateFromPending(name) }
+    }
+
+    fun saveMealAsTemplate(meal: Meal, name: String) {
+        viewModelScope.launch { meals.saveTemplateFromMeal(meal, name) }
+    }
+
+    fun applyTemplate(id: String) {
+        viewModelScope.launch {
+            meals.applyTemplate(id)
+            WidgetRefresher.refresh(getApplication())
+        }
+    }
+
+    fun deleteTemplate(id: String) {
+        viewModelScope.launch { meals.deleteTemplate(id) }
     }
 
     companion object {

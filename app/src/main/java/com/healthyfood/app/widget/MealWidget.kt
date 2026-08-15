@@ -10,6 +10,7 @@ import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
@@ -36,6 +37,8 @@ import com.healthyfood.app.MainActivity
 import com.healthyfood.app.data.repo.WidgetSnapshot
 import kotlin.math.roundToInt
 
+private val FoodIdKey = ActionParameters.Key<String>("food_id")
+
 class MealGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = (context.applicationContext as HealthyFoodApp).container.meals.widgetSnapshot()
@@ -55,6 +58,16 @@ class StartMealAction : ActionCallback {
     }
 }
 
+class QuickAddAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val foodId = parameters[FoodIdKey] ?: return
+        val app = context.applicationContext as HealthyFoodApp
+        val food = app.container.meals.foodsNow().find { it.id == foodId } ?: return
+        app.container.meals.addPendingFood(food, 100.0, "g")
+        MealGlanceWidget().update(context, glanceId)
+    }
+}
+
 object WidgetRefresher {
     suspend fun refresh(context: Context) {
         MealGlanceWidget().updateAll(context)
@@ -63,8 +76,14 @@ object WidgetRefresher {
 
 @Composable
 private fun WidgetContent(context: Context, snapshot: WidgetSnapshot) {
+    val ratio = snapshot.todayEnergyKcal / snapshot.goalEnergyKcal.coerceAtLeast(1)
+    val bg = when {
+        ratio >= 1.05 -> Color(0xFFFFF1E6)
+        ratio >= 0.85 -> Color(0xFFE8F5EC)
+        else -> Color(0xFFF3F8F3)
+    }
     val pendingText = if (snapshot.pendingCount == 0) {
-        "待入账为空 · 先记食材再开饭"
+        "待入账为空"
     } else {
         "待入账 ${snapshot.pendingCount} 样 · ${snapshot.pendingEnergyKcal.roundToInt()} kcal"
     }
@@ -74,7 +93,7 @@ private fun WidgetContent(context: Context, snapshot: WidgetSnapshot) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(Color(0xFFF3F8F3))
+            .background(bg)
             .cornerRadius(20.dp)
             .padding(14.dp),
         verticalAlignment = Alignment.Top,
@@ -83,11 +102,29 @@ private fun WidgetContent(context: Context, snapshot: WidgetSnapshot) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("开饭记", style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp))
             Spacer(GlanceModifier.width(8.dp))
-            Text("${snapshot.date.monthValue}/${snapshot.date.dayOfMonth} · ${snapshot.suggestedType.label}", style = TextStyle(fontSize = 12.sp))
+            Text(
+                "${snapshot.date.monthValue}/${snapshot.date.dayOfMonth} · ${snapshot.suggestedType.label}",
+                style = TextStyle(fontSize = 12.sp),
+            )
         }
         Spacer(GlanceModifier.height(6.dp))
         Text(pendingText, style = TextStyle(fontSize = 12.sp))
-        Text("今日 ${snapshot.todayEnergyKcal.roundToInt()} kcal", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 18.sp))
+        Text(
+            "今日 ${snapshot.todayEnergyKcal.roundToInt()} / ${snapshot.goalEnergyKcal} kcal",
+            style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 17.sp),
+        )
+        if (snapshot.quickFoods.isNotEmpty()) {
+            Spacer(GlanceModifier.height(6.dp))
+            Row {
+                snapshot.quickFoods.take(3).forEachIndexed { index, (name, id) ->
+                    if (index > 0) Spacer(GlanceModifier.width(4.dp))
+                    Button(
+                        text = "+$name",
+                        onClick = actionRunCallback<QuickAddAction>(actionParametersOf(FoodIdKey to id)),
+                    )
+                }
+            }
+        }
         Spacer(GlanceModifier.height(8.dp))
         Button(text = "开饭", onClick = actionRunCallback<StartMealAction>())
         Spacer(GlanceModifier.height(6.dp))

@@ -12,9 +12,9 @@ class FoodCatalog(private val context: Context, private val foodDao: FoodDao) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun ensureSeeded() {
-        if (foodDao.count() > 0) return
         val text = context.assets.open("foods.json").bufferedReader().use { it.readText() }
         val payload = json.decodeFromString<FoodPayload>(text)
+        // Always refresh built-in foods; custom foods keep their own ids.
         foodDao.upsertAll(payload.foods.map { it.toEntity() })
     }
 }

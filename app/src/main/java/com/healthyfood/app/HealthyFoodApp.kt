@@ -31,7 +31,7 @@ class AppContainer(app: Application) {
         app,
         AppDatabase::class.java,
         "healthy_food.db",
-    ).addMigrations(AppDatabase.MIGRATION_1_2).build()
+    ).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
 
     val settings = SettingsRepository(app)
     private val catalog = FoodCatalog(app, database.foodDao())

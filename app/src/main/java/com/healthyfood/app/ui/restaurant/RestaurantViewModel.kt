@@ -10,6 +10,8 @@ import com.healthyfood.app.HealthyFoodApp
 import com.healthyfood.app.data.repo.MealRepository
 import com.healthyfood.app.domain.MealSource
 import com.healthyfood.app.domain.Nutrition
+import com.healthyfood.app.domain.RestaurantPreset
+import com.healthyfood.app.domain.RestaurantPresets
 import com.healthyfood.app.widget.WidgetRefresher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,7 @@ data class RestaurantForm(
     val protein: String = "",
     val fat: String = "",
     val carb: String = "",
+    val selectedPresetId: String? = null,
 )
 
 class RestaurantViewModel(
@@ -29,9 +32,21 @@ class RestaurantViewModel(
 ) : AndroidViewModel(app) {
     private val _form = MutableStateFlow(RestaurantForm())
     val form = _form.asStateFlow()
+    val presets = RestaurantPresets.all
 
     fun update(block: RestaurantForm.() -> RestaurantForm) {
         _form.value = _form.value.block()
+    }
+
+    fun selectPreset(preset: RestaurantPreset) {
+        _form.value = RestaurantForm(
+            name = preset.title,
+            energy = preset.nutrition.energyKcal.toInt().toString(),
+            protein = preset.nutrition.proteinG.toInt().toString(),
+            fat = preset.nutrition.fatG.toInt().toString(),
+            carb = preset.nutrition.carbG.toInt().toString(),
+            selectedPresetId = preset.id,
+        )
     }
 
     fun save(onDone: () -> Unit) {

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.healthyfood.app.domain.MealWindows
 import com.healthyfood.app.domain.UserGoals
@@ -18,8 +19,15 @@ class SettingsRepository(context: Context) {
 
     val windows: Flow<MealWindows> = store.data.map { it.toWindows() }
     val goals: Flow<UserGoals> = store.data.map { it.toGoals() }
+    val lastUndoMealId: Flow<String?> = store.data.map { it[LAST_UNDO] }
 
     suspend fun currentWindows(): MealWindows = windows.first()
+
+    suspend fun setLastUndoMealId(id: String?) {
+        store.edit {
+            if (id == null) it.remove(LAST_UNDO) else it[LAST_UNDO] = id
+        }
+    }
 
     suspend fun updateWindows(windows: MealWindows) {
         store.edit {
@@ -68,5 +76,6 @@ class SettingsRepository(context: Context) {
         val GOAL_P = intPreferencesKey("goal_p")
         val GOAL_F = intPreferencesKey("goal_f")
         val GOAL_C = intPreferencesKey("goal_c")
+        val LAST_UNDO = stringPreferencesKey("last_undo_meal")
     }
 }
