@@ -1,0 +1,226 @@
+package com.healthyfood.app.data.repo
+
+import com.healthyfood.app.data.db.FoodDao
+import com.healthyfood.app.data.db.FoodEntity
+import com.healthyfood.app.data.db.FoodUsageEntity
+import com.healthyfood.app.data.db.MealDao
+import com.healthyfood.app.data.db.MealEntity
+import com.healthyfood.app.data.db.PendingIngredientEntity
+import com.healthyfood.app.data.db.toMeal
+import com.healthyfood.app.data.prefs.SettingsRepository
+import com.healthyfood.app.domain.FoodItem
+import com.healthyfood.app.domain.Meal
+import com.healthyfood.app.domain.MealSource
+import com.healthyfood.app.domain.MealType
+import com.healthyfood.app.domain.MealWindows
+import com.healthyfood.app.domain.Nutrition
+import com.healthyfood.app.domain.PendingItem
+import com.healthyfood.app.domain.ResolvedIngredient
+import com.healthyfood.app.nutrition.IngredientParser
+import com.healthyfood.app.nutrition.NutritionResolver
+import com.healthyfood.app.nutrition.UnitConverter
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.UUID
+
+class MealRepository(
+    private val mealDao: MealDao,
+    private val foodDao: FoodDao,
+    private val settings: SettingsRepository,
+) {
+    val foods: Flow<List<FoodItem>> = foodDao.observeAll().map { list -> list.map { it.toFoodItem() } }
+    val customFoods: Flow<List<FoodItem>> = foodDao.observeCustom().map { list -> list.map { it.toFoodItem() } }
+    val windows: Flow<MealWindows> = settings.windows
+    val pending: Flow<List<PendingItem>> = mealDao.observePending().map { list -> list.map { it.toPending() } }
+
+    val frequentFoods: Flow<List<FoodItem>> = combine(foods, mealDao.observeTopUsage()) { all, usage ->
+        frequentFrom(all, usage)
+    }
+
+    fun mealsOn(date: LocalDate): Flow<List<Meal>> {
+        return mealDao.observeByDay(date.toEpochDay()).map { rows ->
+            rows.map { it.meal.toMeal(it.ingredients) }
+        }
+    }
+
+    fun mealsIn(start: LocalDate, end: LocalDate): Flow<List<Meal>> {
+        return mealDao.observeRange(start.toEpochDay(), end.toEpochDay()).map { rows ->
+            rows.map { it.meal.toMeal(it.ingredients) }
+        }
+    }
+
+    suspend fun foodsNow(): List<FoodItem> = foodDao.getAll().map { it.toFoodItem() }
+
+    suspend fun windowsNow(): MealWindows = settings.windows.first()
+
+    fun preview(input: String, foods: List<FoodItem>): List<ResolvedIngredient> {
+        return IngredientParser.parse(input).map { NutritionResolver.resolve(it, foods) }
+    }
+
+    suspend fun addPendingFromText(input: String, overrides: Map<String, FoodItem> = emptyMap()) {
+        val foods = foodsNow()
+        IngredientParser.parse(input).forEach { parsed ->
+            val forced = overrides[parsed.raw] ?: overrides[parsed.name]
+            val resolved = if (forced != null) {
+                val grams = UnitConverter.toGrams(parsed, forced)
+                ResolvedIngredient(parsed, forced, grams, forced.per100g.scaledByGrams(grams))
+            } else {
+                NutritionResolver.resolve(parsed, foods)
+            }
+            addPendingResolved(resolved)
+        }
+    }
+
+    suspend fun addPendingFood(food: FoodItem, quantity: Double, unit: String) {
+        val parsed = com.healthyfood.app.domain.ParsedLine(raw = "${food.name}$quantity$unit", name = food.name, quantity = quantity, unit = unit)
+        val grams = UnitConverter.toGrams(parsed, food)
+        addPendingResolved(ResolvedIngredient(parsed, food, grams, food.per100g.scaledByGrams(grams)))
+    }
+
+    suspend fun deletePending(id: String) = mealDao.deletePending(id)
+
+    suspend fun deleteMeal(id: String) = mealDao.delete(id)
+
+    suspend fun startMeal(
+        nowMs: Long = System.currentTimeMillis(),
+        source: MealSource = MealSource.HOME,
+        note: String? = null,
+        extraNutrition: Nutrition? = null,
+        extraName: String? = null,
+    ): Meal {
+        val zone = ZoneId.systemDefault()
+        val date = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val time = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalTime()
+        val type = windowsNow().typeAt(time)
+        val meal = MealEntity(
+            id = UUID.randomUUID().toString(),
+            dateEpochDay = date.toEpochDay(),
+            mealType = type.name,
+            startAtEpochMs = nowMs,
+            createdAtEpochMs = nowMs,
+            source = source.name,
+            note = note,
+        )
+        val pendingItems = mealDao.getPending().toMutableList()
+        if (extraNutrition != null) {
+            pendingItems += estimateAsPending(extraName ?: "餐馆估算", extraNutrition, nowMs)
+        }
+        if (pendingItems.isEmpty()) return meal.toMeal(emptyList())
+        mealDao.commitPendingToMeal(meal, pendingItems)
+        return meal.toMeal(mealDao.ingredientsOf(meal.id))
+    }
+
+    suspend fun saveCustomFood(food: FoodItem) {
+        foodDao.upsert(FoodEntity.from(food.copy(isCustom = true)))
+    }
+
+    suspend fun deleteCustomFood(id: String) = foodDao.deleteCustom(id)
+
+    suspend fun widgetSnapshot(): WidgetSnapshot {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val time = Instant.ofEpochMilli(now).atZone(zone).toLocalTime()
+        val type = windowsNow().typeAt(time)
+        val meals = mealDao.getByDay(date.toEpochDay()).map { it.meal.toMeal(it.ingredients) }
+        val pendingItems = mealDao.getPending().map { it.toPending() }
+        val pendingNutrition = pendingItems.fold(Nutrition()) { acc, item -> acc + item.nutrition }
+        val todayEnergy = meals.fold(Nutrition()) { acc, meal -> acc + meal.nutrition }.energyKcal
+        val last = mealDao.findLatestMeal()
+        return WidgetSnapshot(
+            date = date,
+            time = time,
+            suggestedType = type,
+            pendingCount = pendingItems.size,
+            pendingEnergyKcal = pendingNutrition.energyKcal,
+            todayEnergyKcal = todayEnergy,
+            lastMealLabel = last?.let { MealType.fromStorage(it.mealType).label },
+        )
+    }
+
+    private suspend fun addPendingResolved(resolved: ResolvedIngredient) {
+        val now = System.currentTimeMillis()
+        mealDao.upsertPending(
+            PendingIngredientEntity(
+                id = UUID.randomUUID().toString(),
+                rawInput = resolved.parsed.raw,
+                foodId = resolved.food?.id,
+                foodName = resolved.displayName,
+                grams = resolved.grams,
+                unit = resolved.parsed.unit,
+                quantity = resolved.parsed.quantity,
+                energyKcal = resolved.nutrition.energyKcal,
+                proteinG = resolved.nutrition.proteinG,
+                fatG = resolved.nutrition.fatG,
+                carbG = resolved.nutrition.carbG,
+                fiberG = resolved.nutrition.fiberG,
+                sugarG = resolved.nutrition.sugarG,
+                sodiumMg = resolved.nutrition.sodiumMg,
+                calciumMg = resolved.nutrition.calciumMg,
+                ironMg = resolved.nutrition.ironMg,
+                vitaminCMg = resolved.nutrition.vitaminCMg,
+                unmatched = resolved.unmatched,
+                createdAtEpochMs = now,
+            ),
+        )
+        resolved.food?.id?.let { bumpUsage(it, now) }
+    }
+
+    private suspend fun bumpUsage(foodId: String, now: Long) {
+        val current = mealDao.usageOf(foodId)
+        mealDao.upsertUsage(
+            FoodUsageEntity(
+                foodId = foodId,
+                useCount = (current?.useCount ?: 0) + 1,
+                lastUsedAt = now,
+            ),
+        )
+    }
+
+    private fun estimateAsPending(name: String, nutrition: Nutrition, now: Long) = PendingIngredientEntity(
+        id = UUID.randomUUID().toString(),
+        rawInput = name,
+        foodId = null,
+        foodName = name,
+        grams = 0.0,
+        unit = "估",
+        quantity = 1.0,
+        energyKcal = nutrition.energyKcal,
+        proteinG = nutrition.proteinG,
+        fatG = nutrition.fatG,
+        carbG = nutrition.carbG,
+        fiberG = nutrition.fiberG,
+        sugarG = nutrition.sugarG,
+        sodiumMg = nutrition.sodiumMg,
+        calciumMg = nutrition.calciumMg,
+        ironMg = nutrition.ironMg,
+        vitaminCMg = nutrition.vitaminCMg,
+        unmatched = false,
+        createdAtEpochMs = now,
+    )
+
+    private fun frequentFrom(all: List<FoodItem>, usage: List<FoodUsageEntity>): List<FoodItem> {
+        val byId = all.associateBy { it.id }
+        val ranked = usage.mapNotNull { byId[it.foodId] }
+        if (ranked.size >= 8) return ranked
+        val defaults = listOf("米饭", "鸡蛋", "土豆", "西红柿", "牛奶", "鸡胸肉", "豆腐", "青菜", "面条", "苹果")
+            .mapNotNull { name -> all.find { it.name == name || it.aliases.contains(name) } }
+        return (ranked + defaults).distinctBy { it.id }.take(16)
+    }
+}
+
+data class WidgetSnapshot(
+    val date: LocalDate,
+    val time: LocalTime,
+    val suggestedType: MealType,
+    val pendingCount: Int,
+    val pendingEnergyKcal: Double,
+    val todayEnergyKcal: Double,
+    val lastMealLabel: String?,
+)

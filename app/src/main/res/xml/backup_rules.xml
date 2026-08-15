@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" />
+    <include domain="sharedpref" />
+    <exclude domain="cache" />
+    <exclude domain="external" />
+    <exclude domain="root" />
+    <exclude domain="file" path="cache/" />
+    <exclude domain="file" path="code_cache/" />
+</full-backup-content>

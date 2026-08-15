@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">开饭记</string>
+    <string name="widget_description">开饭入账、记食材、餐馆估算，一眼看到待入账和今日热量。</string>
+    <string name="widget_start_meal">开饭</string>
+    <string name="widget_add_food">记食材</string>
+    <string name="widget_restaurant">餐馆</string>
+</resources>
